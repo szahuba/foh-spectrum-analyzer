@@ -1,0 +1,56 @@
+
+<html>
+<head>
+<style>
+body { font-family: Arial, sans-serif; margin: 20px; color: #333; }
+h1 { color: #2c3e50; }
+h2 { color: #16a085; }
+p, li { font-size: 14px; }
+ul, ol { margin-left: 20px; }
+</style>
+<title>FOH Analyzer Documentation</title>
+</head>
+<body>
+<h1>FOH Real-Time Spectrum Analyzer</h1>
+<p>This project provides a browser-based real-time spectrum analyzer for Front of House (FOH) engineers. It uses Web Audio API to capture audio, compute FFT, and visualize frequency spectrum with SPL readings. Responsive design ensures usability on desktop and mobile devices.</p>
+<h2>Features</h2>
+<ul>
+<li>Real-time spectrum visualization with ISO frequency markers</li>
+<li>SPL calculation with calibration support</li>
+<li>Responsive design for mobile and desktop</li>
+<li>Auto-calibration and manual calibration options</li>
+<li>Media queries for better readability on Android devices</li>
+</ul>
+<h2>Installation</h2>
+<ol>
+<li>Clone the repository from GitHub</li>
+<li>Host the HTML file over HTTPS (required for microphone access)</li>
+<li>Open in Chrome or modern browser</li>
+</ol>
+<h2>Usage Guide for FOH Engineers</h2>
+<ol>
+<li>Open the analyzer in a browser over HTTPS</li>
+<li>Allow microphone access when prompted</li>
+<li>Select the desired input device from the dropdown</li>
+<li>Click <strong>Start RTA</strong> to begin analysis</li>
+<li>Observe SPL and frequency spectrum in real-time</li>
+<li>Use calibration controls to match reference SPL meter</li>
+</ol>
+<h2>Calibration Instructions</h2>
+<p>To calibrate:</p>
+<ol>
+<li>Play a reference tone (e.g., 1 kHz at 94 dB SPL)</li>
+<li>Enter known SPL value and click Auto-Calibrate</li>
+<li>Alternatively, adjust manual offset</li>
+</ol>
+<h2>Responsive Design Notes</h2>
+<p>The analyzer uses CSS media queries to adjust font sizes, canvas dimensions, and label density for mobile devices. ISO frequency labels are reduced on smaller screens for readability.</p>
+<h2>GitHub Upload Instructions</h2>
+<ol>
+<li>Create a new repository on GitHub</li>
+<li>Add HTML, CSS, and documentation files</li>
+<li>Commit and push to GitHub</li>
+<li>Enable GitHub Pages for HTTPS hosting</li>
+</ol>
+</body>
+</html>

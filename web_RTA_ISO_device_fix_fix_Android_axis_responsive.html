@@ -1,0 +1,236 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>FOH Real-Time Spectrum Analyzer</title>
+<style>
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: #000;
+    color: #0f0;
+    margin: 0;
+    padding: 10px;
+    text-align: center;
+  }
+  h1 { color: #fff; margin-bottom: 10px; font-size: 2rem; }
+  .controls {
+    margin-bottom: 15px; color: #fff;
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  select, button {
+    padding: 14px; font-size: 16px; border-radius: 12px; border: none;
+    width: 90%; max-width: 320px; box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+  }
+  select { background: #222; color: #fff; }
+  button { background: #333; color: #fff; cursor: pointer; font-weight: 600; }
+  button.start { background: #34c759; }
+  button.stop { background: #ff3b30; }
+  .status {
+    margin: 10px 0; font-size: 18px; color: #fff;
+    background: #222; padding: 10px; border-radius: 8px;
+    display: inline-block;
+  }
+  .slider-container { margin: 10px; color: #fff; font-size: 16px; }
+  input[type="range"] { width: 80%; max-width: 300px; }
+  canvas {
+    display: block; margin: 20px auto; background: #111; border-radius: 12px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+  }
+
+  /* Responsive font sizes */
+  @media (max-width: 600px) {
+    h1 { font-size: 1.5rem; }
+    .status { font-size: 16px; }
+    canvas { width: 95vw; height: 40vh; }
+  }
+  @media (min-width: 601px) {
+    canvas { width: 95vw; height: 50vh; }
+  }
+</style>
+</head>
+<body>
+<h1>FOH Real-Time Spectrum Analyzer</h1>
+<div class="controls">
+  <select id="deviceSelect"></select>
+  <button class="start" id="startBtn">Start RTA</button>
+  <button class="stop" id="stopBtn" disabled>Stop RTA</button>
+</div>
+<div class="status">
+  Peak: <span id="peakFreq">0.0 Hz</span>, <span id="peakDb">-∞ dB</span><br>
+  SPL: <span id="splValue">0.0 dB SPL</span>
+</div>
+<div class="slider-container">
+  <label><input type="checkbox" id="smoothToggle"> Enable Smoothing</label><br>
+  Smoothing Factor (EMA): <input type="range" id="smoothSlider" min="0" max="0.9" step="0.1" value="0.5"><br><br>
+  
+  <strong>Calibration:</strong><br>
+  Known SPL (dB): <input type="number" id="knownSplInput" value="94" step="0.1" style="width:80px;">
+  <button id="autoCalibrateBtn">Auto-Calibrate</button><br>
+  Manual Offset (dB): <input type="number" id="calibrationInput" value="0" step="0.1" style="width:80px;">
+  <button id="applyCalibrationBtn">Apply</button>
+</div>
+<canvas id="spectrumCanvas"></canvas>
+
+<script>
+let audioCtx, analyser, source, stream;
+let running = false;
+let smoothingFactor = 0.5;
+let calibrationOffset = 0;
+let lastRawSpl = 0;
+
+const isoFrequencies = [20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000];
+
+async function initDevices() {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const select = document.getElementById('deviceSelect');
+  devices.filter(d => d.kind === 'audioinput').forEach(d => {
+    const option = document.createElement('option');
+    option.value = d.deviceId;
+    option.textContent = d.label || 'Microphone';
+    select.appendChild(option);
+  });
+}
+
+async function startRTA() {
+  const deviceId = document.getElementById('deviceSelect').value;
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined } });
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+  source = audioCtx.createMediaStreamSource(stream);
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = (window.innerWidth < 800) ? 1024 : 4096; // Mobile-friendly
+  analyser.smoothingTimeConstant = smoothingFactor;
+  source.connect(analyser);
+
+  const processor = audioCtx.createScriptProcessor(1024, 1, 1);
+  source.connect(processor);
+  processor.connect(audioCtx.destination);
+  processor.onaudioprocess = (event) => {
+    const input = event.inputBuffer.getChannelData(0);
+    let sumSquares = 0;
+    for (let i = 0; i < input.length; i++) sumSquares += input[i] * input[i];
+    const rms = Math.sqrt(sumSquares / input.length);
+    lastRawSpl = 20 * Math.log10(rms / 0.00002);
+    const calibratedSpl = lastRawSpl + calibrationOffset;
+    document.getElementById('splValue').textContent = calibratedSpl.toFixed(1) + ' dB SPL';
+  };
+
+  running = true;
+  document.getElementById('startBtn').disabled = true;
+  document.getElementById('stopBtn').disabled = false;
+
+  const canvas = document.getElementById('spectrumCanvas');
+  canvas.width = window.innerWidth;
+  canvas.height = (window.innerWidth < 600) ? window.innerHeight * 0.35 : window.innerHeight * 0.5;
+  drawSpectrum(canvas);
+}
+
+function stopRTA() {
+  running = false;
+  document.getElementById('startBtn').disabled = false;
+  document.getElementById('stopBtn').disabled = true;
+  if (audioCtx) audioCtx.close();
+}
+
+function drawSpectrum(canvas) {
+  if (!running) return;
+  requestAnimationFrame(() => drawSpectrum(canvas));
+
+  const ctx = canvas.getContext('2d');
+  const bufferLength = analyser.frequencyBinCount;
+  const dataArray = new Uint8Array(bufferLength);
+  analyser.getByteFrequencyData(dataArray);
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#111';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Y-axis grid and labels
+  ctx.strokeStyle = '#0f0';
+  ctx.font = (window.innerWidth < 600) ? '12px Segoe UI' : '16px Segoe UI';
+  ctx.textBaseline = 'middle';
+  for (let db = -70; db <= 15; db += 10) {
+    const y = canvas.height - ((db + 70) / (15 + 70)) * canvas.height;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(canvas.width, y);
+    ctx.stroke();
+    ctx.fillStyle = '#0f0';
+    ctx.fillText(db + ' dB', 5, y);
+  }
+  const zeroY = canvas.height - ((0 + 70) / (15 + 70)) * canvas.height;
+  ctx.strokeStyle = '#f00';
+  ctx.beginPath();
+  ctx.moveTo(0, zeroY);
+  ctx.lineTo(canvas.width, zeroY);
+  ctx.stroke();
+
+  // X-axis ISO frequency markers (skip some on mobile)
+  ctx.textBaseline = 'bottom';
+  const skip = (window.innerWidth < 600) ? 2 : 1; // skip every 2nd label on mobile
+  isoFrequencies.forEach((freq, index) => {
+    if (index % skip !== 0) return;
+    const x = ((Math.log10(freq) - Math.log10(isoFrequencies[0])) / (Math.log10(isoFrequencies[isoFrequencies.length-1]) - Math.log10(isoFrequencies[0]))) * canvas.width;
+    ctx.strokeStyle = '#0f0';
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, canvas.height);
+    ctx.stroke();
+    ctx.fillText(freq + ' Hz', x + 2, canvas.height - 2);
+  });
+
+  // Spectrum bars
+  let peakAmp = 0, peakFreq = 0;
+  const sampleRate = audioCtx.sampleRate;
+  const barWidth = (window.innerWidth < 600) ? 2 : 3;
+  for (let i = 0; i < bufferLength; i++) {
+    const freq = i * sampleRate / analyser.fftSize;
+    if (freq < 20 || freq > 20000) continue;
+
+    const amplitude = dataArray[i];
+    if (amplitude > peakAmp) {
+      peakAmp = amplitude;
+      peakFreq = freq;
+    }
+
+    const db = 20 * Math.log10(amplitude / 255);
+    const normalizedDb = Math.max(-70, Math.min(db, 15));
+    const barHeight = ((normalizedDb + 70) / (15 + 70)) * canvas.height;
+    const x = ((Math.log10(freq) - Math.log10(isoFrequencies[0])) / (Math.log10(isoFrequencies[isoFrequencies.length-1]) - Math.log10(isoFrequencies[0]))) * canvas.width;
+
+    ctx.fillStyle = '#ff0';
+    ctx.fillRect(x, canvas.height - barHeight, barWidth, barHeight);
+  }
+
+  document.getElementById('peakFreq').textContent = peakFreq.toFixed(1) + ' Hz';
+  document.getElementById('peakDb').textContent = (20 * Math.log10(peakAmp / 255)).toFixed(1) + ' dB';
+}
+
+document.getElementById('applyCalibrationBtn').addEventListener('click', () => {
+  calibrationOffset = parseFloat(document.getElementById('calibrationInput').value) || 0;
+});
+document.getElementById('autoCalibrateBtn').addEventListener('click', () => {
+  const knownSpl = parseFloat(document.getElementById('knownSplInput').value);
+  if (!isNaN(knownSpl)) {
+    calibrationOffset = knownSpl - lastRawSpl;
+    document.getElementById('calibrationInput').value = calibrationOffset.toFixed(1);
+  }
+});
+
+document.getElementById('startBtn').addEventListener('click', startRTA);
+document.getElementById('stopBtn').addEventListener('click', stopRTA);
+document.getElementById('smoothToggle').addEventListener('change', e => {
+  analyser.smoothingTimeConstant = e.target.checked ? smoothingFactor : 0;
+});
+document.getElementById('smoothSlider').addEventListener('input', e => {
+  smoothingFactor = parseFloat(e.target.value);
+  if (document.getElementById('smoothToggle').checked) {
+    analyser.smoothingTimeConstant = smoothingFactor;
+  }
+});
+
+initDevices();
+</script>
+</body>
+</html>
